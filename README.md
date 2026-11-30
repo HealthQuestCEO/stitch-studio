@@ -148,3 +148,6 @@ Each box is one caption. Pick what a tap does, then tap a word:
 
 ## Export (smooth)
 Export draws every frame one at a time and encodes it with WebCodecs (`js/export2.js`, muxers vendored in `js/vendor/`), so a busy computer can't drop frames. It takes a bit longer than the reel's length. If the browser can't do this, or a B-roll clip has its sound turned up, it falls back to the old real-time recorder.
+
+## Calendar notes → Edit
+When a reel was started from the calendar, Edit applies its notes once (after Clean): `✓/✗ on 'phrase'` → a stamp when you say that phrase; `circle 'phrase'` → a circle; `ON SCREEN (at the end): 'text'` → a Words graphic; `*stars*` in the script → yellow highlights on those words in the captions. "📋 Calendar notes" at the top of Edit shows what was added and what it couldn't find; "Apply again" replaces only what the notes added.

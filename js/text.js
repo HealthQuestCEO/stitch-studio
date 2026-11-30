@@ -136,6 +136,28 @@ function animFor(kind, since) {
 }
 
 // Everything text-related drawn at reel time t. layers = {hook, caps, list}
+// Find a phrase in the transcript words (output time). Returns {from, to, s, e} or null.
+export function findPhrase(words, phrase, from = 0) {
+  const EXP = { "you're": 'you are', "i'm": 'i am', "it's": 'it is', "don't": 'do not', "can't": 'can not', "won't": 'will not', "that's": 'that is', "isn't": 'is not', "i'd": 'i would', "i'll": 'i will', "you'll": 'you will', "they're": 'they are', "we're": 'we are' };
+  const toks = (txt) => txt.toLowerCase().replace(/[’]/g, "'").split(/[\s-]+/).flatMap((x) => { x = x.replace(/[^a-z0-9'$%]/g, ''); return (EXP[x] || x.replace(/'/g, '')).split(' '); }).filter(Boolean);
+  const T = []; words.forEach((w, i) => { if (i >= from) toks(w.text).forEach((t) => T.push([t, i])); });
+  const want = toks(phrase); if (!want.length) return null;
+  const need = Math.max(1, Math.ceil(want.length * 0.7));
+  let best = null, bestHit = 0;
+  for (let j = 0; j < T.length; j++) {
+    const k0 = T[j][0] === want[0] ? 0 : T[j][0] === want[1] ? 1 : -1; // the first word may have been cut
+    if (k0 < 0) continue;
+    let hit = 1, last = j, m = j + 1;
+    for (let k = k0 + 1; k < want.length && m < T.length; k++) {
+      let f = -1; for (let q = m; q < Math.min(T.length, m + 2); q++) if (T[q][0] === want[k]) { f = q; break; }
+      if (f >= 0) { hit++; last = f; m = f + 1; } else m++; // allow one missed word
+    }
+    if (hit >= need && hit > bestHit) { best = { from: T[j][1], to: T[last][1] }; bestHit = hit; if (hit === want.length) break; }
+  }
+  if (!best) return null;
+  return { ...best, s: words[best.from].s, e: words[best.to].e };
+}
+
 // When each list line is said out loud: match the line's first words to the transcript.
 export function syncListTimes(lines, words) {
   const EXP = { "you're": 'you are', "i'm": 'i am', "it's": 'it is', "don't": 'do not', "can't": 'can not', "won't": 'will not', "we're": 'we are', "they're": 'they are', "that's": 'that is', "you've": 'you have', "i've": 'i have', "isn't": 'is not', "didn't": 'did not', "i'd": 'i would', "you'd": 'you would', "you'll": 'you will', "i'll": 'i will' };
