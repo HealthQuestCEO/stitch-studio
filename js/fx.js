@@ -1,5 +1,6 @@
 // Mirror effects, transitions between cuts, and graphics/stamps.
 import { W, H } from './export.js';
+import { drawWords, MY_STYLE } from './text.js';
 
 const mk = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; };
 const ease = (p) => (p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2);
@@ -107,7 +108,7 @@ export const joinKey = (r) => `${r.take}:${r.start.toFixed(2)}`;
 export const GFX = {
   stampCheck: '✓ Stamp', stampX: '✗ Stamp', check: '✓ Check', cross: '✗ Cross', arrow: 'Arrow',
   circle: 'Circle', underline: 'Underline', sparkle: 'Sparkles', star: 'Star burst', emoji: 'Emoji',
-  logo: 'HealthQuest logo', png: 'My PNG',
+  logo: 'HealthQuest logo', png: 'My PNG', words: 'Words',
 };
 const DEF_COLOR = { stampCheck: '#1E9E5A', stampX: '#D7263D', check: '#1E9E5A', cross: '#D7263D', arrow: '#FFD60A', circle: '#FFD60A', underline: '#FFD60A', sparkle: '#FFD60A', star: '#E8A33D' };
 
@@ -215,6 +216,7 @@ export class GfxLayer {
         case 'star': starPath(ctx, s * 0.5, 12, 0.62); ctx.lineWidth = lw * 0.4; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.stroke(); ctx.fill();
           if (g.text) { ctx.fillStyle = '#fff'; ctx.font = `900 italic ${Math.round(s * 0.18)}px Poppins, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineWidth = s * 0.03; ctx.strokeStyle = '#000'; ctx.strokeText(g.text, 0, 0, s * 0.8); ctx.fillText(g.text, 0, 0, s * 0.8); }
           break;
+        case 'words': { const st = { ...MY_STYLE, size: Math.round(s * 0.2) }; drawWords(ctx, st, (g.text || '').split(/\s+/).filter(Boolean).map((w) => ({ text: w.replace(/^\*|\*$/g, ''), hl: /^\*.*\*$/.test(w) })), 0, 0); break; }
         case 'emoji': ctx.font = `${Math.round(s)}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(g.text || '🔥', 0, 0); break;
         case 'logo': case 'png': {
           const img = this.imgs[g.type === 'logo' ? this.logoUrl : this.urlFor(g.id)];

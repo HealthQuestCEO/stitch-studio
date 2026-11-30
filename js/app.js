@@ -3,7 +3,7 @@ import { decodeClip, to16kMono, speechRuns, captureAudio } from './audio.js';
 import { buildItems, markPauses, markRepeats, keptRanges, total, suggestSplit, outWords } from './clean.js';
 import { renderReel, frameAt, pickMime, drawCover, W, H } from './export.js';
 import { renderSmooth, canSmooth } from './export2.js';
-import { drawText, drawWords, chunks, syncListTimes, ready, defaultText, FONTS, BRAND, MY_STYLE, loadFont, loadAllFonts } from './text.js';
+import { drawText, drawWords, chunks, syncListTimes, findPhrase, ready, defaultText, FONTS, BRAND, MY_STYLE, loadFont, loadAllFonts } from './text.js';
 import { loadSegmenter, drawPerson, segmenterFailed } from './segment.js';
 import { BrollLayer, FRAMES, newBroll } from './broll.js';
 import * as L from './library.js';
@@ -1137,17 +1137,70 @@ const sampleText = () => (P.text.hook.text || P.hook || 'Your words here').split
 
 const ANIMS = { karaoke: 'Karaoke (word lights up)', word: 'Word by word', pop: 'Pop in', bounce: 'Bounce', fade: 'Fade in', none: 'None' };
 
+// Read the calendar note and do what it says: stamps on named phrases, on-screen words, highlights from *stars* in the script.
+function applyCalNotes() {
+  const note = calNote() || '';
+  const words = outWords(P.items, P.takes, fullRanges()).filter((w) => !w.hide);
+  const len = reelLen(), rep = { stamps: 0, words: 0, hl: 0, missed: [] };
+  P.gfx = P.gfx.filter((g) => !g.fromNotes);
+  const Q = `['‘"“]([^'’"”]+)['’"”]`;
+  // ✓ / ✗ stamps and circles on a phrase
+  for (const m of note.matchAll(new RegExp(`([✓✔✗✘×])\\s*(?:stamps?\\s+)?on\\s*${Q}`, 'g'))) {
+    const f = findPhrase(words, m[2]);
+    if (!f) { rep.missed.push(m[2]); continue; }
+    const type = /[✓✔]/.test(m[1]) ? 'stampCheck' : 'stampX';
+    P.gfx.push(newGfx('n' + Math.random().toString(36).slice(2, 8), type, f.s, { dur: Math.max(1.2, f.e - f.s + 0.5), y: 0.32, x: 0.72, fromNotes: true }));
+    rep.stamps++;
+  }
+  for (const m of note.matchAll(new RegExp(`circle\\s*${Q}`, 'gi'))) {
+    const f = findPhrase(words, m[1]);
+    if (!f) { rep.missed.push(m[1]); continue; }
+    P.gfx.push(newGfx('n' + Math.random().toString(36).slice(2, 8), 'circle', f.s, { dur: Math.max(1.2, f.e - f.s + 0.5), y: 0.62, fromNotes: true }));
+    rep.stamps++;
+  }
+  // words on screen
+  for (const m of note.matchAll(new RegExp(`ON SCREEN(?:\\s+at the end)?\\s*:\\s*${Q}`, 'gi'))) {
+    const end = /at the end/i.test(m[0]);
+    const start = end ? Math.max(0, len - 2.5) : 0;
+    P.gfx.push(newGfx('n' + Math.random().toString(36).slice(2, 8), 'words', start, { dur: end ? len - start : 2.5, x: 0.5, y: end ? 0.8 : 0.1, size: 0.5, rot: 0, anim: 'pop', text: m[1], fromNotes: true }));
+    rep.words++;
+  }
+  // *stars* in the script → yellow highlight on those words in the captions
+  let from = 0;
+  for (const m of (P.script || '').matchAll(/\*([^*]+)\*/g)) {
+    const f = findPhrase(words, m[1], 0);
+    if (!f) { rep.missed.push(m[1]); continue; }
+    for (const w of words.slice(f.from, f.to + 1)) if (P.items[w.i]) P.items[w.i].hl = true;
+    rep.hl++;
+  }
+  P.notesApplied = true;
+  return rep;
+}
+function notesReport(r) {
+  const bits = [];
+  if (r.stamps) bits.push(`${r.stamps} stamp${r.stamps > 1 ? 's' : ''}`);
+  if (r.words) bits.push(`${r.words} on-screen text`);
+  if (r.hl) bits.push(`${r.hl} highlight${r.hl > 1 ? 's' : ''}`);
+  return (bits.length ? 'Added ' + bits.join(', ') + '.' : 'Nothing in the notes to add.') + (r.missed.length ? ` Couldn't find what you said for: "${r.missed.join('", "')}". Add those by hand.` : '');
+}
 function edit() {
   if (!P.takes.length && !(PHOTO() && P.slides.length)) { panel.innerHTML = `<h1>Edit</h1><p class="sub">${PHOTO() ? 'Add a photo first.' : 'Record a take first.'}</p>`; return; }
   if (PHOTO() && (editTab === 'trans')) editTab = 'text';
   if (!PHOTO()) migrateSplits();
   loadAllFonts();
+  let notesMsg = '';
+  if (!PHOTO() && !P.notesApplied && calNote() && P.cleaned && P.transcript) { remember(); notesMsg = notesReport(applyCalNotes()); save(); }
   const T = P.text;
   const words = P.cleaned && P.transcript ? outWords(P.items, P.takes, fullRanges()) : [];
   const len = reelLen();
   if (P.scrub > len) P.scrub = 0;
   panel.innerHTML = `
     <h1>Edit</h1>
+    ${calNote() && !PHOTO() ? `<details class="note" ${notesMsg ? 'open' : ''}><summary>📋 Calendar notes ${P.notesApplied ? '(applied)' : ''}</summary>
+      <p class="hint" style="margin:6px 0">${esc(calNote())}</p>
+      ${notesMsg ? `<p><b>${esc(notesMsg)}</b></p>` : ''}
+      ${P.cleaned && P.transcript ? `<button class="chip" id="applyNotes">${P.notesApplied ? 'Apply again (replaces what the notes added)' : 'Apply calendar notes'}</button>` : '<p class="hint">Clean your video first, then the notes can be applied.</p>'}
+    </details>` : ''}
     <div class="tabs">${[['text', 'Text'], ['broll', 'B-roll'], ['trans', 'Transitions & mirror'], ['gfx', 'Graphics & stamps']].filter(([k]) => !(PHOTO() && k === 'trans')).map(([k, n]) =>
       `<button class="tab ${editTab === k ? 'on' : ''}" data-tab="${k}">${n}</button>`).join('')}</div>
     ${splitBarHTML(len)}
@@ -1212,6 +1265,7 @@ function edit() {
     `}
     <div class="next"><button class="btn" id="back3">← Clean</button><button class="big" id="go5">Next: Export →</button></div>`;
 
+  if ($('#applyNotes')) $('#applyNotes').onclick = () => { remember(); const r = applyCalNotes(); save(); render(); toast(notesReport(r), 8000); };
   $('#back3').onclick = () => go(3);
   $('#go5').onclick = () => go(5);
   document.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { editTab = b.dataset.tab; render(); }));
@@ -1719,7 +1773,7 @@ function transBind() {
 
 // ---------- Graphics & stamps tab ----------
 const GANIM = { pop: 'Pop in', slam: 'Stamp slam', draw: 'Draw on', fade: 'Fade in', none: 'None' };
-const gIcon = { stampCheck: '✅', stampX: '❌', check: '✔', cross: '✖', arrow: '➜', circle: '◯', underline: '﹏', sparkle: '✨', star: '💥', emoji: '😀', logo: '🟢', png: '🖼' };
+const gIcon = { stampCheck: '✅', stampX: '❌', check: '✔', cross: '✖', arrow: '➜', circle: '◯', underline: '﹏', sparkle: '✨', star: '💥', emoji: '😀', logo: '🟢', png: '🖼', words: '🔤' };
 function gfxHTML(len) {
   const LG = { ...defaultSettings().logo, ...(S.logo || {}) };
   return `${scrubBlock(len, 'Move the slider to the moment, tap a graphic to add it there, then drag it on the preview.')}
@@ -1742,6 +1796,7 @@ function gfxHTML(len) {
       <span><button class="x" data-gdup="${i}" title="Duplicate">⧉</button><button class="x" data-gdel="${i}" title="Remove">✕</button></span></div>
     ${!sel ? '' : `<div class="row">${timeRow('gfx', i, g)}</div>
       ${['stampCheck', 'stampX', 'star'].includes(g.type) ? `<label class="inline">Word on it (optional) <input type="text" class="short" data-k="gfx.${i}.text" data-type="str" data-live value="${esc(g.text)}" placeholder="${g.type === 'stampX' ? 'MYTH' : g.type === 'stampCheck' ? 'FACT' : 'NEW!'}"></label>` : ''}
+      ${g.type === 'words' ? `<label class="inline">Words <input type="text" style="min-width:260px" data-k="gfx.${i}.text" data-type="str" data-live value="${esc(g.text)}" placeholder="Read more in the caption."></label>` : ''}
       ${g.type === 'emoji' ? `<label class="inline">Emoji <input type="text" class="short" data-k="gfx.${i}.text" data-type="str" data-live value="${esc(g.text)}" placeholder="🔥"></label>` : ''}
       <div class="row"><label class="inline">Animation <select data-k="gfx.${i}.anim" data-type="str">${Object.entries(GANIM).map(([k, n]) => `<option value="${k}" ${g.anim === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>
       <label>Size <b data-show="gfx.${i}.size">${Math.round(g.size * 100)}</b>%</label>
@@ -1764,7 +1819,7 @@ function gfxBind() {
   }
   document.querySelectorAll('[data-gadd]').forEach((b) => (b.onclick = () => {
     remember();
-    const g = newGfx(newId('g'), b.dataset.gadd, P.scrub, b.dataset.gadd === 'emoji' ? { text: '🔥' } : {});
+    const g = newGfx(newId('g'), b.dataset.gadd, P.scrub, b.dataset.gadd === 'emoji' ? { text: '🔥' } : b.dataset.gadd === 'words' ? { text: 'Read more in the caption.', size: 0.5, rot: 0 } : {});
     if (PHOTO()) { g.start = Math.floor(P.scrub); g.dur = 1; }
     P.gfx.push(g); moveWhat = 'g:' + g.id; if (!PHOTO()) P.scrub = Math.min(P.scrub + 0.5, reelLen() - 0.05); save(); render();
   }));
