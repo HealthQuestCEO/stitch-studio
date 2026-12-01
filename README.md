@@ -151,3 +151,9 @@ Export draws every frame one at a time and encodes it with WebCodecs (`js/export
 
 ## Calendar notes → Edit
 When a reel was started from the calendar, Edit applies its notes once (after Clean): `✓/✗ on 'phrase'` → a stamp when you say that phrase; `circle 'phrase'` → a circle; `ON SCREEN (at the end): 'text'` → a Words graphic; `*stars*` in the script → yellow highlights on those words in the captions. "📋 Calendar notes" at the top of Edit shows what was added and what it couldn't find; "Apply again" replaces only what the notes added.
+
+## Skipping posts (Plan)
+- Open a post → **⏭ Skip (cover later)**: keeps hook, script and notes, greys it out on its date, status Skipped.
+- **⏭ Skipped · cover later** in the calendar bar lists every skipped post: **Move to** a date (back to To record) or **↩ Restore** to its original date.
+- **🗑 Remove from calendar** asks first (or offers Skip instead). Removed posts don't come back on re-import.
+- Import: a row with Status = Skipped comes in skipped. Skipping or restoring in the app sticks through re-imports; a moved date sticks too.

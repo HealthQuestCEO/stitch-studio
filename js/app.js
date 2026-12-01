@@ -8,7 +8,7 @@ import { loadSegmenter, drawPerson, segmenterFailed } from './segment.js';
 import { BrollLayer, FRAMES, newBroll } from './broll.js';
 import * as L from './library.js';
 import { ASPECTS, cropRect, loadImages, drawSlide, cropTo, makeZip } from './photo.js';
-import { STATUSES, typeClass, isReel, bracketCount, readXlsx, parseCsv, rowsToEntries, mergeImport, partWarnings } from './calendar.js';
+import { STATUSES, isSkipped, typeClass, isReel, bracketCount, readXlsx, parseCsv, rowsToEntries, mergeImport, partWarnings } from './calendar.js';
 import { PLATFORMS, RULES, rulesFor, defaultSettings, fmtTime, timesFor, buildCaptions, nextReelDay } from './post.js';
 import { Compositor, MIRRORS, TRANSITIONS, GFX, GfxLayer, newGfx, joinKey, autoZoom } from './fx.js';
 import { VisualTrack } from './visuals.js';
@@ -148,14 +148,44 @@ document.querySelectorAll('[data-over]').forEach((b) => (b.onclick = async () =>
 
 // ---------- Step 1: Plan ----------
 let CAL = { entries: [] }, reelIndex = {};
-let calView = 'month', calCursor = new Date().toISOString().slice(0, 10), calSel = null;
+let calView = 'month', calCursor = new Date().toISOString().slice(0, 10), calSel = null, calMode = 'cal', removeAsk = null;
 async function saveCal() { await store.put('calendar', CAL); }
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const iso = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 const parseD = (s) => new Date(s + 'T12:00:00');
 const hlBrackets = (t) => esc(t).replace(/\[[^\]]+\]/g, (m) => `<mark>${m}</mark>`);
 
+function skippedHTML() {
+  const list = CAL.entries.filter(isSkipped).sort((a, b) => (a.skipFrom || a.date).localeCompare(b.skipFrom || b.date));
+  const fmtD = (d) => parseD(d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  return `
+  <div class="calbar"><button class="btn" id="skBack">← Back to calendar</button><b class="callabel">⏭ Skipped · cover later</b>
+    <span class="sub">${list.length ? `${list.length} post${list.length > 1 ? 's' : ''} you didn't get to. Hook, script and notes are all kept.` : ''}</span></div>
+  ${list.length ? `<div class="sklist">
+    <div class="skrow skhead"><span>WAS ON</span><span>TOPIC AND HOOK</span><span>PUT IT BACK</span></div>
+    ${list.map((e) => `<div class="skrow">
+      <span>${fmtD(e.skipFrom || e.date)}</span>
+      <div><button class="sklink" data-skopen="${e.id}">${esc(e.topic || e.type)}</button><div class="sub">${esc(e.hook || '')}</div></div>
+      <div class="row" style="gap:6px;margin:0"><label class="inline" style="margin:0">Move to <input type="date" data-skdate="${e.id}"></label>
+        <button class="big sm" data-skmove="${e.id}">Move</button><button class="btn" data-skrestore="${e.id}">↩ Restore</button></div>
+    </div>`).join('')}
+  </div>
+  <p class="hint"><b>Move:</b> pick a date, tap Move. It goes on that day as To record. <b>Restore:</b> puts it back on its original date as To record. Tap a topic to read its script.</p>`
+  : '<div class="note">Nothing skipped. When you skip a post, it shows up here so you can cover it later.</div>'}`;
+}
+
+function removeHTML() {
+  const e = CAL.entries.find((x) => x.id === removeAsk); if (!e) return '';
+  return `<div class="modal-bg" id="rmModal"><div class="modal-card">
+    <b style="font-size:18px">Remove this post for good?</b>
+    <p>"${esc(e.topic || e.type)}" will come off your calendar, with its hook, script and notes. Want to keep it for later? Use Skip instead.${e.reelId ? ' Its reel is kept.' : ''}</p>
+    <div class="row" style="justify-content:flex-end"><button class="btn" id="rmCancel">Cancel</button><button class="btn skipbtn" id="rmSkip">⏭ Skip instead</button><button class="big danger" id="rmYes">Remove</button></div>
+  </div></div>`;
+}
+
 function calendarHTML() {
+  if (calMode === 'skipped') return skippedHTML();
+  const nSkip = CAL.entries.filter(isSkipped).length;
   const cur = parseD(calCursor);
   let days = [];
   if (calView === 'month') {
@@ -176,6 +206,7 @@ function calendarHTML() {
     <button class="btn" id="calPrev">‹</button><b class="callabel">${label}</b><button class="btn" id="calNext">›</button>
     <button class="chip" id="calToday">Today</button>
     <span style="flex:1"></span>
+    <button class="chip skipbtn" id="calSkipped">⏭ Skipped · cover later (${nSkip})</button>
     <button class="chip ${calView === 'month' ? 'on' : ''}" data-view="month">Month</button><button class="chip ${calView === 'week' ? 'on' : ''}" data-view="week">Week</button>
     <label class="btn" style="margin:0;cursor:pointer">⬆ Import calendar<input type="file" id="calImport" accept=".xlsx,.csv" hidden></label>
   </div>
@@ -187,10 +218,10 @@ function calendarHTML() {
       const out = calView === 'month' && d.getMonth() !== cur.getMonth();
       return `<div class="day ${out ? 'out' : ''} ${ds === today ? 'today' : ''}" data-day="${ds}">
         <div class="dnum">${d.getDate()}<button class="plus" data-addday="${ds}" title="Add a post">＋</button></div>
-        ${es.map((e) => { const n = bracketCount(e.hook + ' ' + e.script); return `<div class="ev ${typeClass(e.type)} ${calSel === e.id ? 'sel' : ''}" draggable="true" data-ev="${e.id}" title="${esc(e.type)}: ${esc(e.topic)}">
+        ${es.map((e) => { const n = bracketCount(e.hook + ' ' + e.script); return `<div class="ev ${typeClass(e.type)} ${isSkipped(e) ? 'skipped' : ''} ${calSel === e.id ? 'sel' : ''}" draggable="true" data-ev="${e.id}" title="${esc(e.type)}: ${esc(e.topic)}">
           <span class="evt">${esc(e.topic || e.type)}</span>
           ${calView === 'week' && e.hook ? `<span class="evh">${esc(e.hook)}</span>` : ''}
-          <span class="evs"><i class="st st-${e.status.replace(/\s/g, '')}">${e.status}</i>${n ? `<i class="fill">${n} to fill</i>` : ''}${warn[e.id] ? '<i class="warnp" title="' + esc(warn[e.id]) + '">⚠ Part 2</i>' : ''}</span></div>`; }).join('')}
+          <span class="evs"><i class="st st-${e.status.replace(/\s/g, '')}">${isSkipped(e) ? '⏭ Skipped' : e.status}</i>${n ? `<i class="fill">${n} to fill</i>` : ''}${warn[e.id] ? '<i class="warnp" title="' + esc(warn[e.id]) + '">⚠ Part 2</i>' : ''}</span></div>`; }).join('')}
       </div>`;
     }).join('')}
   </div>
@@ -203,7 +234,9 @@ function entryHTML(e, warn) {
   return `<div class="card entry ${typeClass(e.type)}">
     <div class="card-h"><b class="big-l">${parseD(e.date).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</b>
       <span><select data-ef="status">${STATUSES.map((s) => `<option ${e.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select>
-      <button class="x" id="evDel" title="Delete this post">🗑</button><button class="x" id="evClose" title="Close">✕</button></span></div>
+      ${isSkipped(e) ? `<button class="btn" id="evRestore">↩ Restore</button>` : `<button class="btn skipbtn" id="evSkip">⏭ Skip (cover later)</button>`}
+      <button class="btn danger-o" id="evDel">🗑 Remove from calendar</button><button class="x" id="evClose" title="Close">✕</button></span></div>
+    ${isSkipped(e) ? `<div class="note">⏭ Skipped${e.skipFrom && e.skipFrom !== e.date ? ` (was on ${e.skipFrom})` : ''}. It's in your "Skipped · cover later" list. Restore it, or change the date and set the status back to To record.</div>` : ''}
     ${warn[e.id] ? `<div class="note bad">⚠ ${esc(warn[e.id])}</div>` : ''}
     <div class="row"><label class="inline">Type <input type="text" class="short" data-ef="type" value="${esc(e.type)}"></label>
       <label class="inline">Date <input type="date" data-ef="date" value="${e.date}"></label></div>
@@ -231,6 +264,7 @@ function plan() {
   panel.innerHTML = `
     <h1>Plan</h1>
     ${calendarHTML()}
+    ${removeAsk ? removeHTML() : ''}
     <h2 style="margin-top:28px">This reel${P.calId ? ' <span class="sub">(from your calendar)</span>' : ''}</h2>
     <label>How will this reel look?</label>
     <div class="modes">
@@ -268,7 +302,38 @@ function plan() {
   calendarBind();
 }
 
+async function skipEntry(e) { if (!isSkipped(e)) { e.skipFrom = e.date; e.status = 'Skipped'; } e.skipApp = true; delete e.unskipApp; await saveCal(); }
+async function unskipEntry(e, date) {
+  e.status = 'To record'; delete e.skipApp; e.unskipApp = true; const from = e.skipFrom; delete e.skipFrom;
+  e.date = date || from || e.date; e.edited = { ...(e.edited || {}), date: true };
+  if (e.reelId) { const r = await store.get('reel:' + e.reelId); if (r) { r.postDate = e.date; await store.put('reel:' + r.id, r); if (r.id === P.id) P.postDate = e.date; } }
+  await saveCal();
+}
+async function removeEntry(e) {
+  CAL.removed = [...(CAL.removed || []), { topic: e.topic, type: e.type, date: e.date }];
+  CAL.entries = CAL.entries.filter((x) => x.id !== e.id); if (calSel === e.id) calSel = null; await saveCal();
+}
 function calendarBind() {
+  if ($('#rmModal')) {
+    const e = CAL.entries.find((x) => x.id === removeAsk);
+    $('#rmCancel').onclick = () => { removeAsk = null; render(); };
+    $('#rmSkip').onclick = async () => { await skipEntry(e); removeAsk = null; toast('Skipped. Find it under "Skipped · cover later".'); render(); };
+    $('#rmYes').onclick = async () => { await removeEntry(e); removeAsk = null; toast('Removed. Re-importing your spreadsheet won\'t bring it back.'); render(); };
+  }
+  if (calMode === 'skipped') {
+    $('#skBack').onclick = () => { calMode = 'cal'; render(); };
+    document.querySelectorAll('[data-skmove]').forEach((b) => (b.onclick = async () => {
+      const e = CAL.entries.find((x) => x.id === b.dataset.skmove), d = document.querySelector(`[data-skdate="${b.dataset.skmove}"]`).value;
+      if (!d) { toast('Pick a date first.'); return; }
+      await unskipEntry(e, d); toast(`Moved to ${d} as To record.`); render();
+    }));
+    document.querySelectorAll('[data-skrestore]').forEach((b) => (b.onclick = async () => {
+      const e = CAL.entries.find((x) => x.id === b.dataset.skrestore); await unskipEntry(e); toast(`Back on ${e.date} as To record.`); render();
+    }));
+    document.querySelectorAll('[data-skopen]').forEach((b) => (b.onclick = () => { const e = CAL.entries.find((x) => x.id === b.dataset.skopen); calMode = 'cal'; calSel = e.id; calCursor = e.date; render(); }));
+    return;
+  }
+  $('#calSkipped').onclick = () => { calMode = 'skipped'; calSel = null; render(); };
   const move = (n) => { const d = parseD(calCursor); calView === 'month' ? d.setMonth(d.getMonth() + n) : d.setDate(d.getDate() + 7 * n); calCursor = iso(d); render(); };
   $('#calPrev').onclick = () => move(-1);
   $('#calNext').onclick = () => move(1);
@@ -281,7 +346,7 @@ function calendarBind() {
       const incoming = rowsToEntries(rows);
       if (!incoming.length) { toast('No dated rows found in that file.'); return; }
       const had = CAL.entries.length;
-      CAL.entries = mergeImport(CAL.entries, incoming);
+      CAL.entries = mergeImport(CAL.entries, incoming, CAL.removed || []);
       await saveCal();
       for (const ce of CAL.entries.filter((x) => x.reelId)) { // keep linked reels on the same date
         if (ce.reelId === P.id) { P.postDate = ce.date; save(); continue; }
@@ -321,6 +386,9 @@ function calendarBind() {
   document.querySelectorAll('[data-ef]').forEach((el) => {
     const k = el.dataset.ef;
     const set = async () => {
+      if (k === 'status' && el.value === 'Skipped' && !isSkipped(sel)) { await skipEntry(sel); return; }
+      if (k === 'status' && isSkipped(sel) && el.value !== 'Skipped') { delete sel.skipApp; delete sel.skipFrom; sel.unskipApp = true; }
+      if (k === 'date') sel.edited = { ...(sel.edited || {}), date: true };
       sel[k] = el.value; if (['topic', 'hook', 'script', 'type'].includes(k)) sel.edited = { ...(sel.edited || {}), [k]: true }; await saveCal();
       if (sel.reelId === P.id && ['hook', 'script'].includes(k)) { P[k] = el.value; save(); }
       else if (sel.reelId && ['hook', 'script', 'date'].includes(k)) { const r = await store.get('reel:' + sel.reelId); if (r) { r[k === 'date' ? 'postDate' : k] = el.value; await store.put('reel:' + r.id, r); } }
@@ -329,7 +397,9 @@ function calendarBind() {
     el.onchange = async () => { await set(); if (['status', 'date', 'type', 'topic', 'script'].includes(k)) render(); };
   });
   $('#evClose').onclick = () => { calSel = null; render(); };
-  $('#evDel').onclick = async () => { if (!confirm('Delete this post from the calendar? Its reel (if any) is kept.')) return; CAL.entries = CAL.entries.filter((x) => x.id !== sel.id); calSel = null; await saveCal(); render(); };
+  $('#evDel').onclick = () => { removeAsk = sel.id; render(); };
+  if ($('#evSkip')) $('#evSkip').onclick = async () => { await skipEntry(sel); toast('Skipped. It stays on its date, greyed out, and in "Skipped · cover later".'); render(); };
+  if ($('#evRestore')) $('#evRestore').onclick = async () => { await unskipEntry(sel); render(); };
   if ($('#evStart')) $('#evStart').onclick = async () => {
     await newReel({ title: sel.topic, hook: sel.hook, script: sel.script, postDate: sel.date, calId: sel.id }, true);
     sel.reelId = P.id; await saveCal(); go(2);

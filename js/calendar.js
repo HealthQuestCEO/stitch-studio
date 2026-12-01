@@ -1,7 +1,8 @@
 // Calendar: import the content calendar (.xlsx or .csv), colors by type, checks.
 // Reading .xlsx happens right here in the browser; nothing is uploaded.
 
-export const STATUSES = ['To record', 'Recorded', 'Edited', 'Ready', 'Scheduled', 'Posted'];
+export const STATUSES = ['To record', 'Recorded', 'Edited', 'Ready', 'Scheduled', 'Posted', 'Skipped'];
+export const isSkipped = (e) => e && e.status === 'Skipped';
 
 export function typeClass(type = '') {
   const t = type.toLowerCase();
@@ -116,15 +117,17 @@ export function rowsToEntries(rows) {
       id: 'c' + Math.random().toString(36).slice(2, 9), date,
       type: get(r, 'type') || 'Story reel', topic: get(r, 'topic'), hook: get(r, 'hook'), script: get(r, 'script'),
       where: get(r, 'where'), times: get(r, 'times'), notes: [get(r, 'cap'), get(r, 'notes')].filter(Boolean).join(' · '),
-      status: STATUSES.includes(status) ? status : 'To record', reelId: null,
+      status: STATUSES.find((x) => x.toLowerCase() === String(status || '').trim().toLowerCase()) || 'To record', reelId: null,
     });
   }
   return out;
 }
 
 // Re-import: update text and dates from the sheet, keep your reels and progress.
-export function mergeImport(old, incoming) {
+export function mergeImport(old, incoming, removed = []) {
   const used = new Set();
+  const gone = (n) => removed.some((r) => r.topic === n.topic && r.type === n.type);
+  incoming = incoming.filter((n) => !gone(n)); // posts you removed in the app stay removed
   const out = incoming.map((n) => {
     const m = old.find((o) => !used.has(o.id) && o.topic === n.topic && o.type === n.type)
       || old.find((o) => !used.has(o.id) && o.date === n.date && o.type === n.type);
@@ -134,10 +137,21 @@ export function mergeImport(old, incoming) {
     // anything you typed in the app (filled brackets, a new hook) wins over the sheet
     const kept = {};
     for (const k of Object.keys(m.edited || {})) kept[k] = m[k];
-    return { ...n, ...kept, edited: m.edited, id: m.id, reelId: m.reelId, status: rank(m.status) > rank(n.status) ? m.status : n.status };
+    // Skipped: skipping in the app sticks; a sheet row set to Skipped skips it; otherwise the furthest-along status wins
+    let status;
+    if (m.skipApp) status = 'Skipped';
+    else if (n.status === 'Skipped') status = m.unskipApp ? m.status : 'Skipped'; // you put it back in the app: that sticks too
+    else if (m.status === 'Skipped') status = n.status;
+    else status = rank(m.status) > rank(n.status) ? m.status : n.status;
+    const res = { ...n, ...kept, edited: m.edited, id: m.id, reelId: m.reelId, status };
+    if (m.skipApp) { res.skipApp = true; res.skipFrom = m.skipFrom; }
+    if (m.unskipApp) res.unskipApp = true;
+    if (status === 'Skipped' && !res.skipFrom) res.skipFrom = res.date;
+    return res;
   });
   // keep entries you added in the app that aren't in the sheet
   for (const o of old) if (!used.has(o.id) && o.manual) out.push(o);
+  for (const e of out) if (e.status === 'Skipped' && !e.skipFrom) e.skipFrom = e.date;
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 
