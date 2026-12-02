@@ -105,7 +105,7 @@ export function rowsToEntries(rows) {
   if (hi < 0) throw new Error('Couldn\'t find a "Date" column in the first sheet.');
   const head = rows[hi].map((h) => String(h || '').toLowerCase());
   const col = (...names) => head.findIndex((h) => names.some((n) => h.startsWith(n)));
-  const C = { date: col('date'), type: col('type'), topic: col('topic'), hook: col('hook'), script: col('script'), where: col('where'), times: col('post time'), cap: col('caption'), status: col('status'), notes: col('notes') };
+  const C = { date: col('date'), type: col('type'), topic: col('topic'), hook: col('hook'), script: col('script'), where: col('where'), times: col('post time'), cap: col('caption'), status: col('status'), notes: col('notes'), long: col('long caption') };
   const get = (r, k) => (C[k] >= 0 && r[C[k]] != null ? String(r[C[k]]).trim() : '');
   const out = [];
   for (const r of rows.slice(hi + 1)) {
@@ -116,7 +116,7 @@ export function rowsToEntries(rows) {
     out.push({
       id: 'c' + Math.random().toString(36).slice(2, 9), date,
       type: get(r, 'type') || 'Story reel', topic: get(r, 'topic'), hook: get(r, 'hook'), script: get(r, 'script'),
-      where: get(r, 'where'), times: get(r, 'times'), notes: [get(r, 'cap'), get(r, 'notes')].filter(Boolean).join(' · '),
+      where: get(r, 'where'), times: get(r, 'times'), notes: [get(r, 'cap'), get(r, 'notes')].filter(Boolean).join(' · '), longCap: get(r, 'long'),
       status: STATUSES.find((x) => x.toLowerCase() === String(status || '').trim().toLowerCase()) || 'To record', reelId: null,
     });
   }

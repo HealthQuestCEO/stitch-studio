@@ -3,13 +3,14 @@ import { decodeClip, to16kMono, speechRuns, captureAudio } from './audio.js';
 import { buildItems, markPauses, markRepeats, keptRanges, total, suggestSplit, outWords } from './clean.js';
 import { renderReel, frameAt, pickMime, drawCover, W, H } from './export.js';
 import { renderSmooth, canSmooth } from './export2.js';
+import { scriptCaptionWords } from './scriptcaps.js';
 import { drawText, drawWords, chunks, syncListTimes, findPhrase, ready, defaultText, FONTS, BRAND, MY_STYLE, loadFont, loadAllFonts } from './text.js';
 import { loadSegmenter, drawPerson, segmenterFailed } from './segment.js';
 import { BrollLayer, FRAMES, newBroll } from './broll.js';
 import * as L from './library.js';
 import { ASPECTS, cropRect, loadImages, drawSlide, cropTo, makeZip } from './photo.js';
 import { STATUSES, isSkipped, typeClass, isReel, bracketCount, readXlsx, parseCsv, rowsToEntries, mergeImport, partWarnings } from './calendar.js';
-import { PLATFORMS, RULES, rulesFor, defaultSettings, fmtTime, timesFor, buildCaptions, nextReelDay } from './post.js';
+import { storyFrom, PLATFORMS, RULES, rulesFor, defaultSettings, fmtTime, timesFor, buildCaptions, nextReelDay } from './post.js';
 import { Compositor, MIRRORS, TRANSITIONS, GFX, GfxLayer, newGfx, joinKey, autoZoom } from './fx.js';
 import { VisualTrack } from './visuals.js';
 
@@ -44,7 +45,7 @@ const blank = () => ({
   slides: [], aspect: '4:5', // photo / carousel posts
   splits: [],           // old split markers (replaced by clips)
   clips: [],            // main-line order: {take, start, end, vol?} source windows; empty = one clip per take
-  postDate: '', caption: '', closer: 0, ytTitle: '', posted: {}, capEdits: {}, status: 'To record',
+  postDate: '', caption: '', closer: null, ytTitle: '', posted: {}, capEdits: {}, status: 'To record',
   scrub: 0,
 });
 const VO = () => P.mode === 'voiceover';
@@ -814,7 +815,7 @@ async function makeOverlay(part) {
   if (!T.hook.text) T.hook.text = P.hook;
   if (PHOTO()) T.hook.dur = 1; // the hook sits on slide 1
   const ranges = partRanges(part);
-  T.caps.chunks = !PHOTO() && P.cleaned && P.transcript ? chunks(outWords(P.items, P.takes, ranges).filter((w) => w.text !== '-' && !w.hide), T.caps.n) : null;
+  T.caps.chunks = !PHOTO() && P.cleaned && P.transcript ? chunks(capWords(ranges).words.filter((w) => w.text !== '-' && !w.hide), T.caps.n) : null;
   if (T.list.on && T.list.sync !== false && !PHOTO() && P.cleaned && P.transcript) {
     const lines = T.list.lines.split('\n').map((l) => l.trim()).filter(Boolean);
     const tm = syncListTimes(lines, outWords(P.items, P.takes, ranges).filter((w) => !w.hide));
@@ -1261,7 +1262,8 @@ function edit() {
   let notesMsg = '';
   if (!PHOTO() && !P.notesApplied && calNote() && P.cleaned && P.transcript) { remember(); notesMsg = notesReport(applyCalNotes()); save(); }
   const T = P.text;
-  const words = P.cleaned && P.transcript ? outWords(P.items, P.takes, fullRanges()) : [];
+  const CW = P.cleaned && P.transcript ? capWords(fullRanges()) : { words: [], missing: [], src: 'heard' };
+  const words = CW.words;
   const len = reelLen();
   if (P.scrub > len) P.scrub = 0;
   panel.innerHTML = `
@@ -1307,6 +1309,10 @@ function edit() {
         ${VO() ? '' : `<label class="inline"><input type="checkbox" data-k="text.caps.behind" data-type="bool" ${T.caps.behind ? 'checked' : ''}> Behind me</label>`}
         <label class="inline"><input type="checkbox" data-k="text.caps.skipUnderHook" data-type="bool" ${T.caps.skipUnderHook ? 'checked' : ''}> Hide while the hook shows</label>
       </div>
+      ${(P.script || '').trim() ? `<div class="row small" style="margin-top:10px">Caption words come from:
+        <label class="inline"><input type="radio" name="capsrc" value="script" ${P.capSource !== 'heard' ? 'checked' : ''}> my script, timed to my voice</label>
+        <label class="inline"><input type="radio" name="capsrc" value="heard" ${P.capSource === 'heard' ? 'checked' : ''}> what it heard</label></div>
+      ${CW.src === 'script' && CW.missing.length ? `<div class="note">You said these lines differently (or skipped them), so they're left out of the captions: ${CW.missing.map((x) => (/^["“]/.test(x) ? esc(x) : `"${esc(x)}"`)).join(', ')}. <button class="chip" id="capHeard">Use what it heard instead</button></div>` : ''}` : ''}
       <div class="row small" style="margin-top:12px">Tap a word to:
         ${[['hide', 'Delete from captions'], ['fix', 'Fix the word'], ['brk', 'Start a new caption here'], ['join', 'Keep with the word before'], ['hl', 'Highlight'], ['big', 'Make bigger']].map(([k, n]) => `<button class="chip ${tapMode === k ? 'on' : ''}" data-tap="${k}">${n}</button>`).join('')}</div>
       <p class="hint">Each box is one caption, shown in this order. Fix the word: type the right word (or two words, e.g. "Health Quest" → "HealthQuest"). Delete from captions: tap a word to take it out of the captions (it stays in the video; tap again to bring it back).</p>
@@ -1335,6 +1341,8 @@ function edit() {
     `}
     <div class="next"><button class="btn" id="back3">← Clean</button><button class="big" id="go5">Next: Export →</button></div>`;
 
+  document.querySelectorAll('[name="capsrc"]').forEach((r) => (r.onchange = () => { remember(); P.capSource = r.value; save(); render(); }));
+  if ($('#capHeard')) $('#capHeard').onclick = () => { remember(); P.capSource = 'heard'; save(); render(); };
   if ($('#applyNotes')) $('#applyNotes').onclick = () => { remember(); const r = applyCalNotes(); save(); render(); toast(notesReport(r), 8000); };
   $('#back3').onclick = () => go(3);
   $('#go5').onclick = () => go(5);
@@ -2142,7 +2150,7 @@ function post() {
   const tm = timesFor(S, P.postDate);
   const day = new Date(P.postDate + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
   const closers = S.closers;
-  const caps = buildCaptions(S, { body: P.caption, closer: P.closer >= 0 ? closers[P.closer] : '', title: P.ytTitle || P.title, hook: P.hook, date: P.postDate });
+  const caps = buildCaptions(S, capArgs());
   const done = PLATFORMS.filter((pl) => P.posted[pl.key]).length;
   const tester = S.testerOn && P.postDate <= S.testerEnd;
   panel.innerHTML = `
@@ -2153,15 +2161,18 @@ function post() {
       <span class="sub">${day}${tm.usual ? '' : ' · not a usual reel day, so Thursday times are used'}</span>
     </div>
     ${tester ? `<div class="note">Tester line is on until ${new Date(S.testerEnd + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}. After that it drops off by itself.</div>` : ''}
-    <label>Your caption</label>
+    <label>Your story (Instagram and Facebook)</label>
+    <p class="hint" style="margin:0 0 6px">${P.caption.trim() ? 'Using what you wrote here.' : P.calId ? (calLong() ? 'Empty, so the drafts use the Long caption from your calendar.' : 'Empty, so the drafts use your hook and script from the calendar, in short paragraphs.') : 'Write your story, or fill it from what you said or your script.'} TikTok and YouTube use the first few sentences.</p>
+    ${caps.flags.length ? `<div class="note bad">⚠ Check this before you post: ${caps.flags.map(esc).join('; ')}.</div>` : ''}
     <div class="row" style="margin:-2px 0 8px">
+      ${P.calId ? `<button class="chip" id="capCal">📅 Put the calendar draft here to edit</button>` : ''}
       <button class="chip" id="capSaid" ${P.cleaned && P.transcript ? '' : 'disabled title="Needs the transcript from Clean"'}>✨ Fill from what I said</button>
       <button class="chip" id="capScript" ${P.script.trim() ? '' : 'disabled title="No script on this reel"'}>📝 Fill from my script</button>
       ${calNote() ? `<span class="hint" style="margin:0">Calendar note: ${esc(calNote())}</span>` : ''}
     </div>
     <textarea id="pcap" placeholder="What happened, in your words. A short story, then why it matters. Hashtags and links get added for you.">${esc(P.caption)}</textarea>
     <div class="row">
-      <label class="inline">Closer <select id="pcloser"><option value="-1">None</option>${closers.map((c, i) => `<option value="${i}" ${+P.closer === i ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+      <label class="inline">Closer <select id="pcloser"><option value="" ${P.closer == null || P.closer === '' ? 'selected' : ''}>Take turns (this one: ${esc((S.closers[closerIdx()] || '').slice(0, 40))}…)</option><option value="-1" ${+P.closer === -1 && P.closer !== null && P.closer !== '' ? 'selected' : ''}>None</option>${closers.map((c, i) => `<option value="${i}" ${P.closer !== null && P.closer !== '' && +P.closer === i ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
     </div>
     <label>YouTube title</label>
     <input type="text" id="ptitle" maxlength="100" value="${esc(P.ytTitle || caps.ytTitle)}">
@@ -2192,7 +2203,7 @@ function post() {
       <label>Tester sign-up link (Facebook)</label><input type="text" data-st="testerLink" value="${esc(S.testerLink)}">
       <label>Sign-off (Instagram and Facebook only)</label><input type="text" data-st="signoff" value="${esc(S.signoff)}">
       <label>Closers (one per line)</label><textarea data-st="closers">${esc(S.closers.join('\n'))}</textarea>
-      <label>Hashtags (Instagram and TikTok use the first 5, Facebook and YouTube the first 3)</label><input type="text" data-st="hashtags" value="${esc(S.hashtags)}">
+      <label>Hashtags when the calendar note has none</label><input type="text" data-st="hashtags" value="${esc(S.hashtags)}">
       <label>Instagram Collab partner</label><input type="text" data-st="collab" value="${esc(S.collab || '')}" placeholder="@healthquestapp">
       <label>Personal Instagram to tag</label><input type="text" data-st="igTag" value="${esc(S.igTag || '')}" placeholder="@yourname">
       <label>Personal Facebook to tag</label><input type="text" data-st="fbTag" value="${esc(S.fbTag || '')}" placeholder="Your name on Facebook">
@@ -2211,7 +2222,8 @@ function post() {
   if ($('#capSaid')) $('#capSaid').onclick = () => fillCap(captionFromSpeech());
   if ($('#capScript')) $('#capScript').onclick = () => fillCap(captionFromScript());
   $('#pcap').oninput = (e) => { P.caption = e.target.value; save(); clearTimeout(capTimer); capTimer = setTimeout(refreshCaps, 300); };
-  $('#pcloser').onchange = (e) => { P.closer = +e.target.value; save(); render(); };
+  $('#pcloser').onchange = (e) => { P.closer = e.target.value === '' ? null : +e.target.value; save(); render(); };
+  if ($('#capCal')) $('#capCal').onclick = () => fillCap(storyFrom({ longCap: calLong(), hook: P.hook, script: P.script }));
   $('#ptitle').oninput = (e) => { P.ytTitle = e.target.value; save(); };
   $('#ptitle').onchange = () => render();
   document.querySelectorAll('[data-pcap]').forEach((t) => (t.oninput = () => { P.capEdits[t.dataset.pcap] = t.value; save(); }));
@@ -2254,11 +2266,30 @@ function captionFromScript() {
   const lines = P.script.replace(/^ON SCREEN[^:]*:\s*/i, '').replace(/Part 2 next\.?|Part 2 tomorrow\.?/gi, '');
   return tidy(sentences(lines), 70);
 }
+// Caption words: your script's words timed to your voice (default when there's a script), or what it heard.
+function capWords(ranges) {
+  const heard = outWords(P.items, P.takes, ranges);
+  if (P.capSource === 'heard' || !(P.script || '').trim()) return { words: heard, missing: [], src: 'heard' };
+  const r = scriptCaptionWords(P.script, heard, P.items);
+  return r ? { ...r, src: 'script' } : { words: heard, missing: [], src: 'heard' };
+}
 function calNote() { const ce = CAL.entries.find((x) => x.id === P.calId); return ce ? ce.notes : ''; }
+function calLong() { const ce = CAL.entries.find((x) => x.id === P.calId); return ce ? ce.longCap || '' : ''; }
+// Closers take turns by post date unless you pick one.
+function closerIdx() {
+  if (P.closer != null && P.closer !== '' && +P.closer >= -1) return +P.closer;
+  const n = S.closers.length; if (!n) return -1;
+  const d = Math.floor(new Date((P.postDate || nextReelDay()) + 'T12:00:00') / 86400000);
+  return d % n;
+}
+function capArgs() {
+  const k = closerIdx();
+  return { body: P.caption, closer: k >= 0 ? S.closers[k] || '' : '', title: P.ytTitle || P.hook || P.title, hook: P.hook, date: P.postDate, notes: calNote(), script: P.script, longCap: calLong() };
+}
 
 // Update the platform captions while typing without losing focus.
 function refreshCaps() {
-  const caps = buildCaptions(S, { body: P.caption, closer: P.closer >= 0 ? S.closers[P.closer] : '', title: P.ytTitle || P.title, hook: P.hook, date: P.postDate });
+  const caps = buildCaptions(S, capArgs());
   document.querySelectorAll('[data-pcap]').forEach((t) => {
     if (P.capEdits[t.dataset.pcap] != null) return;
     t.value = caps[t.dataset.pcap];
@@ -2283,6 +2314,9 @@ function refreshCaps() {
     await L.loadLibrary();
     const st = await store.get('settings');
     if (st) S = { ...defaultSettings(), ...st, times: { ...defaultSettings().times, ...(st.times || {}) } };
+    // new tester line and hashtag defaults, unless you changed them
+    if (S.testerLine === "Texas parents, I'm looking for families to test HealthQuest. The first 50 get a free year.") S.testerLine = defaultSettings().testerLine;
+    if (S.hashtags === '#PediatricNursePractitioner #FounderStory #HealthQuest #HealthDecoder') S.hashtags = defaultSettings().hashtags;
     if (P.postDate) calCursor = P.postDate;
   } catch (e) { console.warn(e); }
   if (P.step === 2) P.step = P.takes.length ? 3 : 2;
