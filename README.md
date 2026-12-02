@@ -157,3 +157,7 @@ When a reel was started from the calendar, Edit applies its notes once (after Cl
 - **⏭ Skipped · cover later** in the calendar bar lists every skipped post: **Move to** a date (back to To record) or **↩ Restore** to its original date.
 - **🗑 Remove from calendar** asks first (or offers Skip instead). Removed posts don't come back on re-import.
 - Import: a row with Status = Skipped comes in skipped. Skipping or restoring in the app sticks through re-imports; a moved date sticks too.
+
+## Caption drafts (Post) and script captions (Edit)
+- **Post:** with an empty story box, the drafts come from the calendar row: the **Long caption** column if filled, else hook + script in short paragraphs (*starred* lines get their own paragraph). Instagram/Facebook: story → PIN A COMMENT question → tester line, closer, sign-off → `Source: …` (from "Source line:" in the notes) → hashtags from the notes (else the default set). TikTok: first sentences, tester line, hashtags. YouTube: title (hook), first sentences, closer, tester line with discoverhealthquest.com, #Shorts + hashtags. Closers take turns by date unless you pick one. Flags (never auto-changes): "app", download/install, good/bad food, weight-word hashtags.
+- **Edit → Captions:** "Caption words come from: my script, timed to my voice" (default when there's a script). Script spelling and punctuation, *stars* = yellow; lines you said differently are listed and left out; 3+ ad-libbed words keep what it heard.

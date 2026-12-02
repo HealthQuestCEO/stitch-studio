@@ -29,14 +29,14 @@ export function defaultSettings() {
     mainLink: 'https://discoverhealthquest.com',
     testerOn: true,
     testerEnd: '2026-12-31',
-    testerLine: "Texas parents, I'm looking for families to test HealthQuest. The first 50 get a free year.",
+    testerLine: 'Texas parents, I need 50 families to test HealthQuest. Link in bio.',
     testerLink: 'https://app.discoverhealthquest.com/auth/signup?code=HQTESTER&ref=hqtester',
     signoff: 'Be kind to others, and love yourself. Until next time!',
     closers: [
       "I'm April, just a girl trying to save healthcare up to $19 billion. Follow along.",
       "I'm April, a pediatric nurse practitioner, mom, and the creator of HealthQuest.",
     ],
-    hashtags: '#PediatricNursePractitioner #FounderStory #HealthQuest #HealthDecoder',
+    hashtags: '#PediatricNursePractitioner #HealthQuest #HealthDecoder',
     collab: '@healthquestapp',            // Instagram Collab partner
     igTag: '@eau103psu',                  // personal Instagram to tag
     fbTag: 'April Uy',                    // personal Facebook to tag
@@ -56,23 +56,96 @@ export function timesFor(S, dateStr) {
 }
 
 const testerActive = (S, dateStr) => S.testerOn && (!dateStr || dateStr <= S.testerEnd);
-const tags = (S, n) => S.hashtags.split(/\s+/).filter((t) => t.startsWith('#')).slice(0, n).join(' ');
-const firstSentences = (txt, n) => (txt.match(/[^.!?]+[.!?]+["')]*\s*/g) || [txt]).slice(0, n).join('').trim();
+// Split into sentences, but never inside a quote ("I love you. I want you to be well." stays one).
+const sentencesOf = (txt) => {
+  const out = []; let cur = '', q = false;
+  const end = (k) => k + 1 >= txt.length || /\s/.test(txt[k + 1]);
+  for (let k = 0; k < txt.length; k++) {
+    const c = txt[k]; cur += c;
+    if (c === '"' || c === '“' || c === '”') {
+      q = c === '“' ? true : c === '”' ? false : !q;
+      if (!q && /[.!?]/.test(txt[k - 1] || '') && end(k)) { out.push(cur.trim()); cur = ''; }
+    } else if (/[.!?]/.test(c) && !q && !/["”’')]/.test(txt[k + 1] || '') && end(k)) { out.push(cur.trim()); cur = ''; }
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out.filter(Boolean);
+};
+const firstSentences = (txt, n) => sentencesOf(txt).slice(0, n).join(' ');
+const clean = (t) => (t || '').replace(/\*/g, '').replace(/\[([^\]]+)\]/g, '[$1]').trim();
 
-// Build each platform's caption from your caption (body), closer and settings.
-export function buildCaptions(S, { body, closer, title, hook, date }) {
-  const b = (body || '').trim();
+// Pull the pieces the calendar's Caption notes give.
+export function parseNotes(notes = '') {
+  let pin = '';
+  const pm = notes.match(/PIN A COMMENT:\s*/i);
+  if (pm) {
+    const rest = notes.slice(pm.index + pm[0].length);
+    const cut = rest.search(/\s(?=[A-Z][A-Z -]{2,}:|Hashtags\b|Source line|·)/);
+    pin = (cut >= 0 ? rest.slice(0, cut) : rest).trim().replace(/^['‘"“]/, '').replace(/['’"”]\.?$/, '').trim();
+  }
+  const tags = [...new Set((notes.match(/#[A-Za-z][\w]*/g) || []))];
+  let source = '';
+  const m = notes.match(/source line:\s*/i);
+  if (m) { // up to the first full stop outside brackets
+    let d = 0, k = m.index + m[0].length, out = '';
+    for (; k < notes.length; k++) {
+      const c = notes[k]; if (c === '(') d++; if (c === ')') d--;
+      if (c === '.' && d <= 0 && (k + 1 >= notes.length || /\s/.test(notes[k + 1]))) break;
+      out += c;
+    }
+    source = out.trim();
+  }
+  return { pin, tags, source };
+}
+
+// The story for Instagram/Facebook: your Long caption if the calendar has one, else hook + script in short paragraphs.
+export function storyFrom({ longCap, hook, script }) {
+  if (longCap && longCap.trim()) return clean(longCap);
+  // *starred* lines are the moments you stress: each gets its own paragraph
+  const paras = []; let cur = '';
+  const flush = () => { if (cur.trim()) paras.push(cur.trim()); cur = ''; };
+  const parts = [hook || '', ...(script || '').split(/(\*[^*]+\*)/)];
+  for (const part of parts) {
+    if (!part.trim()) continue;
+    if (/^\*[^*]+\*$/.test(part.trim())) { flush(); paras.push(clean(part)); continue; }
+    for (const x of sentencesOf(clean(part))) { cur += (cur ? ' ' : '') + x; if (cur.length >= 90) flush(); }
+    if (part === hook) flush();
+  }
+  flush();
+  return paras.join('\n\n');
+}
+
+// Words that break your rules. Flags only; nothing is changed for you.
+export function captionFlags(txt, tagStr = '') {
+  const f = [];
+  const t = txt.replace(/https?:\/\/\S+/g, '');
+  if (/\bapps?\b/i.test(t)) f.push('says "app" (HealthQuest is a platform, not an app)');
+  if (/\b(download|install)/i.test(t)) f.push('says download or install');
+  if (/\b(good|bad|junk) foods?\b|\bfoods? (is|are) (good|bad)\b/i.test(t)) f.push('calls a food good or bad');
+  if (/#\w*(weight|obes|fat|diet|bmi|skinny|slim|calorie)/i.test(txt + ' ' + tagStr)) f.push('a hashtag uses a weight word');
+  return f;
+}
+
+// Build each platform's caption from the calendar row (or your own caption) plus your settings.
+export function buildCaptions(S, { body, closer, title, hook, date, notes = '', script = '', longCap = '' }) {
+  const N = parseNotes(notes);
+  const story = (body || '').trim() || storyFrom({ longCap, hook, script });
   const tester = testerActive(S, date);
-  const link = S.mainLink;
-  const tl = S.testerLine;
+  const tl = (S.testerLine || '').trim();
+  const tlFb = tl.replace(/link in bio\.?/i, '').trim() + ' ' + S.testerLink;
+  const tlYt = tl.replace(/link in bio\.?/i, '').replace(/[.\s]+$/, '') + ': discoverhealthquest.com';
+  const tagList = N.tags.length ? N.tags.join(' ') : S.hashtags;
+  const src = N.source ? `Source: ${N.source}` : '';
+  const pin = N.pin ? N.pin : '';
   const lines = (...xs) => xs.filter(Boolean).join('\n\n');
+  const short = firstSentences(story.replace(/\n+/g, ' '), 3);
   return {
-    ig: lines(b, closer, tester ? `${tl} Link in bio.` : 'Link in bio to play HealthQuest.', S.signoff, tags(S, 5)),
-    fbPage: lines(b, closer, tester ? `${tl} Sign up here: ${S.testerLink}` : `Go to ${link} and click Sign Up to play.`, S.signoff, tags(S, 3)),
-    fbMe: lines(b, closer, tester ? `${tl} Sign up here: ${S.testerLink}` : `Go to ${link} and click Sign Up to play.`, S.signoff),
-    tt: lines(firstSentences(b, 2), tester ? `${tl} Link in bio.` : 'Link in bio.', tags(S, 5)),
-    yt: lines(firstSentences(b, 2), tester ? `${tl} Link on my channel page.` : `Play HealthQuest: ${link}`, tags(S, 3) + ' #Shorts'),
-    ytTitle: (title || hook || '').replace(/\*/g, '').slice(0, 100),
+    ig: lines(story, pin, [tester ? tl : 'Link in bio.', closer, S.signoff].filter(Boolean).join('\n'), src, tagList),
+    fbPage: lines(story, pin, [tester ? tlFb : `Play HealthQuest: ${S.mainLink}`, closer, S.signoff].filter(Boolean).join('\n'), src, tagList),
+    fbMe: lines(story, pin, [tester ? tlFb : `Play HealthQuest: ${S.mainLink}`, closer, S.signoff].filter(Boolean).join('\n'), src),
+    tt: lines(short, tester ? tl : 'Link in bio.', src, tagList),
+    yt: lines(firstSentences(story.replace(/\n+/g, ' '), 3), [closer, tester ? tlYt : `Play HealthQuest: ${S.mainLink}`].filter(Boolean).join('\n'), src, '#Shorts ' + tagList),
+    ytTitle: clean(title || hook || '').slice(0, 100),
+    flags: captionFlags([story, pin, closer].join(' '), tagList),
   };
 }
 
