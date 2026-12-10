@@ -2204,6 +2204,7 @@ function post() {
       <label>Sign-off (Instagram and Facebook only)</label><input type="text" data-st="signoff" value="${esc(S.signoff)}">
       <label>Closers (one per line)</label><textarea data-st="closers">${esc(S.closers.join('\n'))}</textarea>
       <label>Hashtags when the calendar note has none</label><input type="text" data-st="hashtags" value="${esc(S.hashtags)}">
+      <label>Always add these hashtags (every caption, every platform)</label><input type="text" data-st="alwaysTags" value="${esc(S.alwaysTags ?? '#PreventionIsBetterThanCure')}">
       <label>Instagram Collab partner</label><input type="text" data-st="collab" value="${esc(S.collab || '')}" placeholder="@healthquestapp">
       <label>Personal Instagram to tag</label><input type="text" data-st="igTag" value="${esc(S.igTag || '')}" placeholder="@yourname">
       <label>Personal Facebook to tag</label><input type="text" data-st="fbTag" value="${esc(S.fbTag || '')}" placeholder="Your name on Facebook">

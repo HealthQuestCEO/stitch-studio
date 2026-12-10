@@ -37,6 +37,7 @@ export function defaultSettings() {
       "I'm April, a pediatric nurse practitioner, mom, and the creator of HealthQuest.",
     ],
     hashtags: '#PediatricNursePractitioner #HealthQuest #HealthDecoder',
+    alwaysTags: '#PreventionIsBetterThanCure', // added to every caption, on every platform
     collab: '@healthquestapp',            // Instagram Collab partner
     igTag: '@eau103psu',                  // personal Instagram to tag
     fbTag: 'April Uy',                    // personal Facebook to tag
@@ -133,7 +134,10 @@ export function buildCaptions(S, { body, closer, title, hook, date, notes = '', 
   const tl = (S.testerLine || '').trim();
   const tlFb = tl.replace(/link in bio\.?/i, '').trim() + ' ' + S.testerLink;
   const tlYt = tl.replace(/link in bio\.?/i, '').replace(/[.\s]+$/, '') + ': discoverhealthquest.com';
-  const tagList = N.tags.length ? N.tags.join(' ') : S.hashtags;
+  const always = (S.alwaysTags ?? '#PreventionIsBetterThanCure').split(/\s+/).filter((t) => t.startsWith('#'));
+  const base = (N.tags.length ? N.tags : S.hashtags.split(/\s+/).filter((t) => t.startsWith('#')));
+  const seen = new Set(); const tagArr = [...base, ...always].filter((t) => { const k = t.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+  const tagList = tagArr.join(' ');
   const src = N.source ? `Source: ${N.source}` : '';
   const pin = N.pin ? N.pin : '';
   const lines = (...xs) => xs.filter(Boolean).join('\n\n');
@@ -141,7 +145,7 @@ export function buildCaptions(S, { body, closer, title, hook, date, notes = '', 
   return {
     ig: lines(story, pin, [tester ? tl : 'Link in bio.', closer, S.signoff].filter(Boolean).join('\n'), src, tagList),
     fbPage: lines(story, pin, [tester ? tlFb : `Play HealthQuest: ${S.mainLink}`, closer, S.signoff].filter(Boolean).join('\n'), src, tagList),
-    fbMe: lines(story, pin, [tester ? tlFb : `Play HealthQuest: ${S.mainLink}`, closer, S.signoff].filter(Boolean).join('\n'), src),
+    fbMe: lines(story, pin, [tester ? tlFb : `Play HealthQuest: ${S.mainLink}`, closer, S.signoff].filter(Boolean).join('\n'), src, always.join(' ')),
     tt: lines(short, tester ? tl : 'Link in bio.', src, tagList),
     yt: lines(firstSentences(story.replace(/\n+/g, ' '), 3), [closer, tester ? tlYt : `Play HealthQuest: ${S.mainLink}`].filter(Boolean).join('\n'), src, '#Shorts ' + tagList),
     ytTitle: clean(title || hook || '').slice(0, 100),
